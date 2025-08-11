@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2D Golf Game</title>
+    <!-- Tailwind CSS CDN for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for a clean, modern look */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* Dark background color */
+            color: #e6edf3; /* Light text color */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            flex-direction: column;
+        }
+        canvas {
+            border: 2px solid #4a5568;
+            background-color: #2e8b57; /* A grassy green color for the course */
+            cursor: pointer;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+        }
+        .controls {
+            background-color: #161b22;
+            padding: 1.5rem;
+            border-radius: 8px;
+            margin-top: 1rem;
+            text-align: center;
+        }
+        .message-box {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: #1f2937;
+            border: 2px solid #374151;
+            padding: 2rem;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+            z-index: 100;
+            display: none;
+            text-align: center;
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center p-4">
+
+    <div class="container flex flex-col items-center gap-4">
+        <h1 class="text-4xl font-bold text-teal-400">2D Golf</h1>
+        
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        
+        <div class="controls rounded-lg shadow-xl text-center">
+            <p id="shots-taken" class="text-xl font-semibold">Shots: 0</p>
+            <button id="next-button" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded-full shadow-lg transition-all duration-300 transform hover:scale-105 mt-4" style="display: none;">Next Hole</button>
+        </div>
+    </div>
+
+    <!-- Custom message box for game events -->
+    <div id="message-box" class="message-box">
+        <p id="message-text" class="text-2xl font-bold mb-4"></p>
+        <button id="message-button" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded-full">OK</button>
+    </div>
+
+    <script>
+        // Get the canvas and its 2D context
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Game state variables
+        let ball = {
+            x: 100,
+            y: 300,
+            radius: 8,
+            vx: 0,
+            vy: 0,
+            mass: 1
+        };
+
+        let hole = {
+            x: 700,
+            y: 300,
+            radius: 12
+        };
+        
+        // Define an array of obstacles for a level
+        const obstacles = [
+            // A long vertical wall
+            { x: 350, y: 0, width: 20, height: 400 },
+            // A horizontal wall near the hole
+            { x: 500, y: 250, width: 200, height: 20 }
+        ];
+
+        let isAiming = false;
+        let aimStart = { x: 0, y: 0 };
+        let shots = 0;
+        let isBallMoving = false;
+        let isLevelComplete = false;
+
+        // Get DOM elements
+        const shotsElement = document.getElementById('shots-taken');
+        const nextButton = document.getElementById('next-button');
+        const messageBox = document.getElementById('message-box');
+        const messageText = document.getElementById('message-text');
+        const messageButton = document.getElementById('message-button');
+
+        // Audio context for sound effects
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        
+        /**
+         * Plays a simple collision sound effect.
+         */
+        function playCollisionSound() {
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+
+            oscillator.type = 'square';
+            oscillator.frequency.setValueAtTime(440, audioContext.currentTime); // A4
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+
+            gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.1);
+
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.1);
+        }
+
+        /**
+         * Displays a custom message box with a message.
+         * @param {string} message The message to display.
+         */
+        function showMessage(message) {
+            messageText.textContent = message;
+            messageBox.style.display = 'block';
+        }
+
+        /**
+         * Hides the message box.
+         */
+        function hideMessage() {
+            messageBox.style.display = 'none';
+        }
+
+        /**
+         * Renders all game elements onto the canvas.
+         */
+        function draw() {
+            // Clear the canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw the hole
+            ctx.beginPath();
+            ctx.arc(hole.x, hole.y, hole.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#1c222c';
+            ctx.fill();
+            ctx.closePath();
+
+            // Draw obstacles
+            ctx.fillStyle = '#4a5568';
+            obstacles.forEach(obstacle => {
+                ctx.fillRect(obstacle.x, obstacle.y, obstacle.width, obstacle.height);
+            });
+
+            // Draw the ball
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+            ctx.closePath();
+
+            // Draw the aiming line if the player is aiming
+            if (isAiming) {
+                const aimVectorX = canvas.width / 200 * (ball.x - aimStart.x);
+                const aimVectorY = canvas.width / 200 * (ball.y - aimStart.y);
+
+                // Line from the ball to the mouse position
+                ctx.beginPath();
+                ctx.moveTo(ball.x, ball.y);
+                ctx.lineTo(ball.x + aimVectorX, ball.y + aimVectorY);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+                ctx.lineWidth = 3;
+                ctx.stroke();
+                ctx.closePath();
+            }
+        }
+
+        /**
+         * Updates the game state, including ball position and collision detection.
+         */
+        function update() {
+            if (!isBallMoving) return;
+
+            // Apply friction
+            const friction = 0.98;
+            ball.vx *= friction;
+            ball.vy *= friction;
+
+            // Update ball position
+            ball.x += ball.vx;
+            ball.y += ball.vy;
+
+            // Check for wall collisions
+            if (ball.x - ball.radius < 0 || ball.x + ball.radius > canvas.width) {
+                ball.vx *= -1;
+                ball.x = Math.max(ball.radius, Math.min(canvas.width - ball.radius, ball.x));
+                playCollisionSound();
+            }
+            if (ball.y - ball.radius < 0 || ball.y + ball.radius > canvas.height) {
+                ball.vy *= -1;
+                ball.y = Math.max(ball.radius, Math.min(canvas.height - ball.radius, ball.y));
+                playCollisionSound();
+            }
+
+            // Check for obstacle collisions
+            obstacles.forEach(obstacle => {
+                // Simple AABB collision detection
+                if (ball.x + ball.radius > obstacle.x &&
+                    ball.x - ball.radius < obstacle.x + obstacle.width &&
+                    ball.y + ball.radius > obstacle.y &&
+                    ball.y - ball.radius < obstacle.y + obstacle.height) {
+                    
+                    // Determine which side the ball hit and reverse velocity
+                    const prevX = ball.x - ball.vx;
+                    const prevY = ball.y - ball.vy;
+
+                    if (prevX + ball.radius < obstacle.x || prevX - ball.radius > obstacle.x + obstacle.width) {
+                        ball.vx *= -1;
+                    }
+                    if (prevY + ball.radius < obstacle.y || prevY - ball.radius > obstacle.y + obstacle.height) {
+                        ball.vy *= -1;
+                    }
+                    playCollisionSound();
+                }
+            });
+
+            // Check if the ball has stopped
+            if (Math.abs(ball.vx) < 0.1 && Math.abs(ball.vy) < 0.1) {
+                ball.vx = 0;
+                ball.vy = 0;
+                isBallMoving = false;
+            }
+
+            // Check for winning condition
+            const distance = Math.sqrt(Math.pow(ball.x - hole.x, 2) + Math.pow(ball.y - hole.y, 2));
+            if (distance < hole.radius - ball.radius && !isLevelComplete) {
+                isBallMoving = false;
+                isLevelComplete = true;
+                ball.x = hole.x;
+                ball.y = hole.y;
+                setTimeout(() => showMessage(`You sank the ball in ${shots} shots!`), 500);
+                nextButton.style.display = 'block';
+            }
+        }
+
+        /**
+         * The main game loop.
+         */
+        function gameLoop() {
+            draw();
+            update();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Mouse event listeners
+        canvas.addEventListener('mousedown', (e) => {
+            if (!isBallMoving && !isLevelComplete) {
+                isAiming = true;
+                const rect = canvas.getBoundingClientRect();
+                aimStart.x = e.clientX - rect.left;
+                aimStart.y = e.clientY - rect.top;
+            }
+        });
+
+        canvas.addEventListener('mouseup', (e) => {
+            if (isAiming && !isLevelComplete) {
+                isAiming = false;
+                const rect = canvas.getBoundingClientRect();
+                const aimEnd = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+                
+                // Calculate shot strength and direction
+                const power = 0.05; // Adjust this value to change shot power
+                ball.vx = (aimStart.x - aimEnd.x) * power;
+                ball.vy = (aimStart.y - aimEnd.y) * power;
+
+                // Update game state
+                isBallMoving = true;
+                shots++;
+                shotsElement.textContent = `Shots: ${shots}`;
+            }
+        });
+
+        canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+        // Event listener for the "Next Hole" button
+        nextButton.addEventListener('click', () => {
+            isLevelComplete = false;
+            shots = 0;
+            shotsElement.textContent = `Shots: ${shots}`;
+            ball.x = 100;
+            ball.y = 300;
+            ball.vx = 0;
+            ball.vy = 0;
+            nextButton.style.display = 'none';
+            hideMessage();
+        });
+
+        // Event listener for the message box button
+        messageButton.addEventListener('click', hideMessage);
+
+        // Start the game loop
+        gameLoop();
+
+    </script>
+</body>
+</html>
